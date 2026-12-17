@@ -88,6 +88,7 @@ export function Library({ onOpen }: { onOpen: (id: string) => void }) {
           </ul>
         </section>
       )}
+      <footer className="credit"><a href="https://github.com/mukeshbadgujar/pdf-tutor">PDF Tutor by Mukesh Badgujar</a> · free software, AGPL-3.0</footer>
     </main>
   )
 }

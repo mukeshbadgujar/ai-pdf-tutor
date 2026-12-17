@@ -32,6 +32,8 @@ mark { background: linear-gradient(transparent 12%, var(--marker) 12% 90%, trans
 .drop.over { border-color: var(--ask); }
 .drop span, .doc span { color: var(--soft); font-size: 14px; }
 .library ul { list-style: none; padding: 0; display: grid; gap: 8px; }
+.credit { margin-top: 24px; font-size: 13px; color: var(--soft); }
+.credit a { color: inherit; }
 .library li { display: flex; align-items: center; gap: 8px; }
 .doc { position: relative; overflow: hidden; flex: 1; display: grid; text-align: left; padding: 14px 16px; background: var(--panel); }
 .doc i { position: absolute; left: 0; bottom: 0; height: 4px; background: var(--marker); }

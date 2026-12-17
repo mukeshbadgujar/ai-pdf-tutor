@@ -123,3 +123,13 @@ How the tutor teaches is written in plain text in `server/skills/*/SKILL.md`. Ed
 - `data/`: documents, conversations, memory, saved explanations (`lessons.sqlite`), voice and the local model. `data/audio` can be deleted any time; delete `lessons.sqlite` only while the app is stopped.
 
 After changing code, run `./setup.sh` again. Tests: `uv run pytest`.
+
+## Licence
+
+Copyright (C) 2026 Mukesh Badgujar. [AGPL-3.0](LICENSE), with the credit term in [NOTICE](NOTICE).
+
+| You want to | You may, if you |
+|---|---|
+| Study with it, change it, share it | Keep the licence and the credit "PDF Tutor by Mukesh Badgujar" with its link |
+| Use it in a business, or offer it as a service | Do the same, and share your full source code under AGPL-3.0 |
+| Use it in a closed product | Ask first: [open an issue](https://github.com/mukeshbadgujar/pdf-tutor/issues) for separate permission |

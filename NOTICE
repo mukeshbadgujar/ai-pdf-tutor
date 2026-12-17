@@ -1,0 +1,24 @@
+PDF Tutor
+Copyright (C) 2026 Mukesh Badgujar
+https://github.com/mukeshbadgujar/pdf-tutor
+
+This program is free software: you can redistribute it and/or modify it under
+the terms of the GNU Affero General Public License, version 3, as published by
+the Free Software Foundation. The full text is in the file LICENSE. It comes
+WITHOUT ANY WARRANTY.
+
+Additional term under section 7(b) of that license:
+
+  Copies and modified versions must keep this notice, and must keep the credit
+  "PDF Tutor by Mukesh Badgujar" with a link to the address above where people
+  using the program can see it.
+
+Use in a product or service whose source code is not shared under the same
+license needs separate written permission from the author. Ask by opening an
+issue at the address above. Such permission covers only the author's own code:
+other parts, such as PyMuPDF (AGPL-3.0 or a commercial license from Artifex),
+keep their own licenses.
+
+Parts adapted from other projects keep their licenses, beside the files:
+  server/skills/ai-tutor       Apache-2.0
+  server/skills/explain-code   MIT
