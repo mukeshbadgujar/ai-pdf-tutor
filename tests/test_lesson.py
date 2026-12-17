@@ -1,6 +1,7 @@
 import asyncio
 from types import SimpleNamespace as NS
 
+import numpy as np
 import pytest
 from langgraph.cache.memory import InMemoryCache
 
@@ -9,6 +10,7 @@ from langchain_core.messages import AIMessage
 from langgraph.checkpoint.memory import InMemorySaver
 
 from server.lesson import build_lesson, cache_key, find_problem, redo_bad_answers, repeats
+from server.visual import Visual, sentences
 from server.tutor import LANGUAGE_SKILL, SKILLS, Lesson, build_tutor
 
 DOC = {"id": "d", "title": "T", "chunks": [{"page": 0, "kind": "text", "text": "A token is a piece of text.", "path": ["1 Main", "1.1 Tokens"], "topic": 0}]}
@@ -110,3 +112,52 @@ def test_tutor_knows_the_whole_answer_and_its_place_in_it():
 def test_a_reply_that_explains_nothing_is_redone():
     tutor = FakeTutor("ठीक है, मैं अभी देखता हूँ।", GOOD)
     assert explain(tutor) == GOOD and "not an explanation" in tutor.asked[1]["messages"][0][1]
+
+
+def test_picture_items_appear_with_their_sentence():
+    text = "देखो, model एक token चुनता है। फिर उसे 3.5 बार जोड़ता है! क्यों? ताकि वाक्य बने।\n\nSo it ends."
+    said = sentences(text)
+    assert [s for _, s in said][1:3] == ["फिर उसे 3.5 बार जोड़ता है!", "क्यों?"] and len(said) == 5
+    assert all(text[at:].startswith(s) for at, s in said)
+
+
+def test_small_mistakes_in_a_picture_are_repaired():
+    item = lambda id, **more: {"id": id, "label": "x", "note": "y", "icon": "box", "sentence": 1, **more}
+    link = {"source": "a", "target": "b"}
+    kind = lambda **v: Visual(title="t", **v).kind
+    assert kind(kind="flow", items=[item("a"), item("b")], links=[link]) == "flow"
+    assert kind(kind="flow", items=[item("a"), item("b")]) == "steps"
+    assert kind(kind="compare", items=[item("a", group="RAG"), item("b", group="Fine-tuning")]) == "compare"
+    assert kind(kind="compare", items=[item("a", group="Side 1"), item("b", group="Side 2")]) == "parts"
+    assert kind(kind="numbers", items=[item("a", value=1), item("b")]) == "parts"
+    loose = Visual(title="t", kind="flow", items=[item("a"), item("b"), item("c")], links=[link, {"source": "a", "target": "zz"}])
+    assert [i.id for i in loose.items] == ["a", "b"] and len(loose.links) == 1
+    assert Visual(title="t", kind="parts", items=[item("a", icon="spaceship"), item("b")]).items[0].icon == "box"
+    with pytest.raises(ValueError):
+        kind(kind="parts", items=[item("a"), item("a")])
+
+
+def test_finger_points_at_the_sentence_being_explained(monkeypatch):
+    from server import pointing
+
+    topics = ("tool", "graph", "human")
+    monkeypatch.setattr(pointing, "embed", lambda texts: np.array([[float(t in s.lower()) for t in topics] for s in texts]))
+    chunk = {"kind": "text", "text": "Agents use tools. Graphs keep state. A human signs."}
+    said = "Hello. A tool helps. A graph remembers. The human decides."
+    found = pointing.point(chunk, said)
+    assert [p["range"] and chunk["text"][slice(*p["range"])] for p in found] == [None, "Agents use tools.", "Graphs keep state.", "A human signs."]
+    assert said[found[2]["at"]:].startswith("A graph")
+    assert pointing.point({"kind": "text", "text": "Only one sentence."}, said) == []
+
+
+def test_a_diagram_nobody_can_see_is_not_guessed():
+    from server.lesson import NOT_SEEN, Unseen
+    from server.models import CannotSee
+
+    class Blind:
+        async def ainvoke(self, state, context):
+            raise CannotSee("local")
+
+    with pytest.raises(Unseen) as e:
+        explain(Blind(), lang="mr")
+    assert str(e.value) == NOT_SEEN["mr"]

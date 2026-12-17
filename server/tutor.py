@@ -26,7 +26,7 @@ from langchain_core.documents import Document
 from langchain_core.messages import SystemMessage
 from langmem import create_memory_store_manager
 
-from .models import MODELS
+from .models import CANNOT_SEE, MODELS, CannotSee, Resting
 
 SKILLS = Path(__file__).parent / "skills"
 STUDENT = ("student",)  # where the long memory lives in the store
@@ -110,6 +110,13 @@ def with_lesson(request) -> str:
     return f"{request.system_prompt or PROMPT}\n\n{request.runtime.context.describe()}"
 
 
+# A small model knows less and invents more, so it gets less freedom.
+STICK_TO_THE_NOTES = """Most important: be faithful to the notes.
+- Explain every point of the part, in its order, and skip none.
+- Say only what the part or its topic says. If you are not sure of something, leave it out.
+- A comparison from daily life is fine, but never invent facts, numbers, names, versions or features."""
+
+
 @wrap_model_call
 async def only_what_matters(request, handler):
     """Send the recent talk, the skills once, the study tools, and the diagram if there is one.
@@ -123,17 +130,19 @@ async def only_what_matters(request, handler):
               and not getattr(m, "tool_calls", None)][-8:]
     question = messages[now]
     picture = request.runtime.context.picture
-    if picture and request.model.name == "local":  # it only reads text
-        question = question.model_copy(update={"content": question.text + "\n\nYou cannot see this diagram, only the words in it. "
-                                               "Explain the idea using the rest of the topic, and do not claim which arrow goes where."})
-    elif picture:
+    if picture and request.model.name in CANNOT_SEE:
+        raise CannotSee(request.model.name)  # it would guess the arrows, so the next model is asked
+    if picture:
         question = question.model_copy(update={"content": [
             {"type": "text", "text": question.text + "\n\nThis is the diagram on screen:"},
             {"type": "image_url", "image_url": {"url": "data:image/png;base64," + base64.b64encode(picture).decode()}}]})
     after = messages[now + 1:]
+    rules = [request.system_prompt, *(m.text for m in after if is_skill(m))]
+    if request.model.name == "local":
+        rules.append(STICK_TO_THE_NOTES)
     return await handler(request.override(
         # Skills work best as instructions. Left after the question, small models answer the skill instead.
-        system_message=SystemMessage("\n\n".join([request.system_prompt, *(m.text for m in after if is_skill(m))])),
+        system_message=SystemMessage("\n\n".join(rules)),
         messages=[*before, question, *(m for m in after if not is_skill(m))],
         tools=[t for t in request.tools if getattr(t, "name", "") in ("search_document", "read_page")]))
 
@@ -143,6 +152,8 @@ async def log_model(request, handler):
     started, name = time.monotonic(), request.model.name
     try:
         response = await handler(request)
+    except (Resting, CannotSee):
+        raise
     except Exception as e:
         print(f"AI: {name} failed: {type(e).__name__} {str(e)[:100]}", flush=True)
         raise

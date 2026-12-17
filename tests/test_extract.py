@@ -1,6 +1,6 @@
 import pymupdf
 
-from server.extract import MAX_CHARS, extract, to_pdf
+from server.extract import MAX_CHARS, extract, page_words, to_pdf
 
 
 def make_pdf(pages=3):
@@ -98,3 +98,16 @@ def test_paragraph_stays_whole_and_list_lines_stay_together():
     parts = [c for c in extract(doc.tobytes())["chunks"] if c["kind"] == "text"]
     assert len(parts) == 2
     assert parts[0]["text"].count("super-step") == 14 and parts[1]["text"].count("short line") == 4
+
+
+def test_words_know_their_place_in_the_part():
+    with pymupdf.open() as doc:
+        page = doc.new_page()
+        page.insert_textbox((72, 72, 300, 300), "The cat sat on the mat. The dog ran to the cat and the cat ran away from the dog.", fontsize=12)
+        pdf = doc.tobytes()
+    chunks = dict(enumerate(extract(pdf)["chunks"]))
+    with pymupdf.open(stream=pdf) as doc:
+        words = page_words(doc[0], chunks)
+    assert len(words) == 20
+    assert all(chunks[part]["text"][a:b] == word for *_, word, part, a, b in words)
+    assert [w[6] for w in words] == sorted({w[6] for w in words})  # in order, and no place used twice

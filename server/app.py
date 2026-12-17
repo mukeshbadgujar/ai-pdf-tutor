@@ -21,12 +21,14 @@ from fastapi.staticfiles import StaticFiles
 from langgraph.cache.sqlite import SqliteCache
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langgraph.store.sqlite.aio import AsyncSqliteStore
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
+from . import pointing
 from . import tutor as tutoring
-from .extract import VERSION, extract, to_pdf
-from .lesson import Unseen, build_lesson, cache_key, redo_bad_answers
-from .models import DATA, ROOT
+from .extract import VERSION, extract, page_words, to_pdf
+from .lesson import NOT_SEEN, Unseen, build_lesson, cache_key, plain, redo_bad_answers
+from .models import DATA, ROOT, CannotSee
+from .visual import build_visual, visual_key
 from .tutor import LANGUAGE_SKILL, LANGUAGES, SCRIPT, Lesson
 
 DOCS, AUDIO = DATA / "docs", DATA / "audio"
@@ -58,6 +60,7 @@ async def lifespan(app: FastAPI):
         app.state.memory = tutoring.build_memory(store)
         # Explanations do not belong to the conversation, so this tutor has no checkpointer.
         app.state.lesson = build_lesson(tutoring.build_tutor(store=store), SqliteCache(path=str(DATA / "lessons.sqlite")))
+        app.state.visual = build_visual(SqliteCache(path=str(DATA / "lessons.sqlite")))
         yield
 
 
@@ -144,6 +147,20 @@ def page_image(doc_id: str, n: int, large: bool = False):
     return Response(png, media_type="image/png", headers={"Cache-Control": "max-age=31536000, immutable"})
 
 
+@app.get("/api/docs/{doc_id}/pages/{n}/words")
+def words_on_page(doc_id: str, n: int):
+    """The words with their places. Saved, because a scanned page takes a few seconds to read."""
+    doc = load(doc_id)
+    if not 0 <= n < len(doc["pages"]):
+        raise HTTPException(404, "Page not found")
+    path = DOCS / doc_id / f"words{VERSION}-{n}.json"
+    if not path.exists():
+        with pdf_lock, pymupdf.open(DOCS / doc_id / "doc.pdf") as pdf:
+            words = page_words(pdf[n], {i: c for i, c in enumerate(doc["chunks"]) if c["page"] == n})
+        path.write_text(json.dumps(words, ensure_ascii=False))
+    return FileResponse(path, media_type="application/json")
+
+
 def get_chunk(doc: dict, i: int) -> dict:
     if not 0 <= i < len(doc["chunks"]):
         raise HTTPException(404, "Section not found")
@@ -184,7 +201,7 @@ async def lesson_at(doc_id: str, part: int, lang: str) -> Lesson:
     return lesson
 
 
-NO_AI = "No AI could answer right now. Open start.command to turn on the backup model on this Mac, then press Play."
+NO_AI = "No AI could answer right now. Check the keys in .env and your internet. On a Mac, start.command turns on a backup model. Then press Play."
 
 
 @app.get("/api/docs/{doc_id}/explain/{i}")
@@ -195,12 +212,39 @@ async def explain(doc_id: str, i: int, lang: str = "en"):
         try:
             result = await app.state.lesson.ainvoke({"key": key}, context=lesson)
         except Unseen as e:
-            result = {"text": str(e)}
+            return {"text": str(e), "keep": False}  # ask again next time
         except Exception as e:
             print(f"Explain failed: {type(e).__name__} {str(e)[:200]}", flush=True)
             raise HTTPException(503, NO_AI)
     await app.state.store.aput(("said", doc_id, lang), digest(lesson.chunk["text"]), {"text": result["text"]})
-    return {"text": result["text"]}
+    return {"text": result["text"], "keep": True}
+
+
+class Explained(BaseModel):
+    text: str = Field(min_length=1, max_length=8000)  # the explanation being spoken, so the picture matches its words
+    lang: str = "en"
+
+
+@app.post("/api/docs/{doc_id}/visual/{i}")
+async def visual(doc_id: str, i: int, said: Explained):
+    lesson = await lesson_at(doc_id, i, said.lang)
+    key = visual_key(lesson, said.text)
+    async with in_flight.setdefault(key, asyncio.Lock()):
+        try:
+            return (await app.state.visual.ainvoke({"key": key, "text": said.text}, context=lesson))["visual"]
+        except Exception as e:
+            print(f"Picture failed: {type(e).__name__} {str(e)[:200]}", flush=True)
+            raise HTTPException(503, "No picture for this part.")
+
+
+@app.post("/api/docs/{doc_id}/point/{i}")
+def point(doc_id: str, i: int, said: Explained):
+    chunk = get_chunk(load(doc_id), i)
+    try:
+        return pointing.point(chunk, said.text)
+    except Exception as e:
+        print(f"Pointing failed: {type(e).__name__} {str(e)[:200]}", flush=True)
+        raise HTTPException(503, "Could not match the explanation to the page.")
 
 
 class Question(BaseModel):
@@ -236,10 +280,12 @@ async def ask(doc_id: str, q: Question):
             {"configurable": {"thread_id": f"{doc_id}:{q.lang}"}},
             context=lesson,
         )
+    except CannotSee:
+        return Response(NOT_SEEN[q.lang], media_type="text/plain; charset=utf-8")
     except Exception as e:
         print(f"Answer failed: {type(e).__name__} {str(e)[:200]}", flush=True)
         raise HTTPException(503, NO_AI)
-    answer = result["messages"][-1].text.strip()
+    answer = plain(result["messages"][-1].text)
     if q.learn:
         task = asyncio.create_task(learn_from(lesson, q.question, answer))
         background.add(task)

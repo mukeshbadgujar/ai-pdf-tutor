@@ -5,6 +5,7 @@ import re
 import sys
 from collections import Counter
 from dataclasses import dataclass
+from itertools import groupby
 
 import pymupdf
 
@@ -273,3 +274,56 @@ def _split(block: Block):
                 rects.append((x0 + (lo - pos) * per_char, y0, x0 + (hi - pos) * per_char, y1))
             pos += len(t) + 1
         yield text[a:b], rects
+
+
+def page_words(page, chunks: dict[int, dict]) -> list[list]:
+    """Every word on a page: [x0, y0, x1, y1, word, part, start, end], with start and end in the text of that part.
+
+    Part or start is -1 for a word that belongs to none. `chunks` holds the parts on this page by number.
+    """
+    found = page.get_text("words")
+    if sum(len(w[4]) for w in found) < 20:
+        found = _ocr_words(page)
+    w, h = page.rect.width, page.rect.height
+
+    def part_at(word) -> int:
+        x, y = (word[0] + word[2]) / 2 / w, (word[1] + word[3]) / 2 / h
+        return next((i for i, c in chunks.items() if any(r[0] <= x <= r[2] and r[1] <= y <= r[3] for r in c["rects"])), -1)
+
+    used, reached = set(), Counter()
+
+    def find(words: list[str], part: int, near: int) -> int:
+        """Where these words stand in the part: just after the last ones, or anywhere if a table or diagram jumps about."""
+        pattern = re.compile(r"(?<!\S)" + r"\s+".join(map(re.escape, words)) + r"(?!\S)")
+        hits = [m for m in pattern.finditer(chunks[part]["text"]) if (part, m.start()) not in used]
+        ahead = [m for m in hits if 0 <= m.start() - reached[part] <= near]
+        if not (hit := next(iter(ahead or (hits if len(words) > 1 else [])), None)):
+            return -1
+        used.add((part, hit.start()))
+        reached[part] = hit.end()
+        return hit.start()
+
+    out = []
+    for (_, _, part), run in groupby(((word, part_at(word)) for word in found), key=lambda x: (x[0][5], x[0][6], x[1])):
+        line = [word for word, _ in run]
+        texts = [word[4] for word in line]
+        start = find(texts, part, 400) if part >= 0 else -1
+        for k, (x0, y0, x1, y1, text, *_) in enumerate(line):
+            if start >= 0:  # the whole line was found, so its words follow each other
+                at = start = chunks[part]["text"].index(text, start)
+                start += len(text)
+            else:
+                at = find([text], part, 80) if part >= 0 and len(line) > 1 else -1
+            out.append([round(x0 / w, 4), round(y0 / h, 4), round(x1 / w, 4), round(y1 / h, 4), text, part, at, at + len(text) if at >= 0 else -1])
+    return out
+
+
+def _ocr_words(page) -> list[tuple]:
+    if sys.platform != "darwin":
+        return page.get_text("words", textpage=page.get_textpage_ocr(language="eng+hin+mar", dpi=200, full=True))
+    out = []  # the Mac gives whole lines, so share each line out by letters
+    for b, block in enumerate(_ocr(page)):
+        for n, (text, (x0, y0, x1, y1)) in enumerate(block.lines):
+            letter = (x1 - x0) / len(text)
+            out += [(x0 + m.start() * letter, y0, x0 + m.end() * letter, y1, m.group(), b, n) for m in re.finditer(r"\S+", text)]
+    return out

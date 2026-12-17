@@ -16,7 +16,27 @@ const getJson = async <T,>(url: string): Promise<T> => (await check(await fetch(
 export const listDocs = () => getJson<DocSummary[]>('/api/docs')
 export const getDoc = (id: string) => getJson<Doc>(`/api/docs/${id}`)
 export const explain = async (id: string, i: number, lang: Lang) =>
-  (await getJson<{ text: string }>(`/api/docs/${id}/explain/${i}?lang=${lang}`)).text
+  getJson<{ text: string; keep: boolean }>(`/api/docs/${id}/explain/${i}?lang=${lang}`)
+
+export type Visual = {
+  kind: 'flow' | 'steps' | 'cycle' | 'compare' | 'parts' | 'numbers'
+  title: string
+  items: { id: string; label: string; note: string; icon: string; group: string; value: number | null; at: number }[]
+  links: { source: string; target: string; label: string }[]
+}
+const about = (what: 'visual' | 'point') => async (id: string, i: number, lang: Lang, text: string) =>
+  (await check(await fetch(`/api/docs/${id}/${what}/${i}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ lang, text }),
+  }))).json()
+export const draw: (...of: Parameters<ReturnType<typeof about>>) => Promise<Visual> = about('visual')
+
+/** From place `at` in the explanation, the voice talks about this range of the part's own text. */
+export type Pointer = { at: number; range: [number, number] | null }
+export const point: (...of: Parameters<ReturnType<typeof about>>) => Promise<Pointer[]> = about('point')
+
+/** A word on the page, and where it stands in the text of its part (-1 if unknown). */
+export type Word = [x0: number, y0: number, x1: number, y1: number, word: string, part: number, start: number, end: number]
+export const getWords = (id: string, page: number) => getJson<Word[]>(`/api/docs/${id}/pages/${page}/words`)
 
 export async function addDoc(file: File): Promise<string> {
   const body = new FormData()

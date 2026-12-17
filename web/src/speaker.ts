@@ -105,7 +105,9 @@ export class Speaker {
       if (now !== last && now >= 0) onWord(words[(last = now)].range)
       this.frame = requestAnimationFrame(tick)
     }
-    if (words.length && this.finish === mine) tick()
+    if (this.finish !== mine) return
+    if (words.length) tick()
+    else onWord([0, text.length]) // no timings, for example offline: mark the whole piece
   }
 
   /** No internet: use the voice built into the browser. */

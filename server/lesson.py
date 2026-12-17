@@ -18,7 +18,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.runtime import Runtime
 from langgraph.types import CachePolicy
 
-from .models import MODELS
+from .models import CannotSee
 from .tutor import LANGUAGE_SKILL, PROMPT, SCRIPT, SKILLS, Lesson
 
 TEACHING_SKILL = {"code": "explain-code", "table": "explain-table", "diagram": "explain-diagram"}
@@ -34,7 +34,15 @@ QUOTED = re.compile(r"[\"“‘][^\"”’]*[\"”’]")
 
 
 class Unseen(Exception):
-    """The local model explained a diagram without seeing it. Good enough to hear now, but not to keep in the cache."""
+    """No model that can see the diagram is available now. Say so instead of guessing, and do not keep it in the cache."""
+
+
+NOT_SEEN = {
+    "en": "This is a diagram. The AI that can see it is not available right now, and I will not guess where its arrows go. Look at it on the page, and press Repeat in a few minutes to hear it explained.",
+    "hinglish": "Yeh ek diagram hai. Jo AI ise dekh sakta hai, woh abhi available nahi hai, aur main arrows ka andaaza nahi lagaunga. Abhi ise page par dekh lo, aur kuch minute baad Repeat dabao, tab main ise samjhaunga.",
+    "hi": "यह एक diagram है। जो AI इसे देख सकता है, वह अभी उपलब्ध नहीं है, और मैं arrows का अंदाज़ा नहीं लगाऊँगा। अभी इसे page पर देख लो, और कुछ मिनट बाद Repeat दबाओ, तब मैं इसे समझाऊँगा।",
+    "mr": "ही एक diagram आहे. जो AI ती पाहू शकतो, तो आत्ता उपलब्ध नाही, आणि मी arrows चा अंदाज लावणार नाही. आत्ता ती page वर बघ, आणि काही मिनिटांनी Repeat दाब, मग मी ती समजावून सांगेन.",
+}
 
 
 class State(TypedDict, total=False):
@@ -42,7 +50,11 @@ class State(TypedDict, total=False):
     text: str
     problem: str
     tries: int
-    unseen: bool
+
+
+def plain(text: str) -> str:
+    """Some models write **bold** and `code` marks, which are only noise in subtitles."""
+    return re.sub(r"\*\*|`", "", text).strip()
 
 
 def repeats(text: str) -> bool:
@@ -106,6 +118,8 @@ def place_in_section(lesson: Lesson) -> str:
     middle = ("Carry on from what you already said, like one continuous talk, and explain only what this part adds to the whole "
               "answer. If you used an example before, take the same one further instead of starting a new one. Do not introduce the "
               "question again, do not sum up the earlier parts, and only refer to things you really said. ")
+    if lesson.chunk["kind"] == "diagram":
+        return start + "Link to what you already said in a few words, then walk through the whole diagram from its first box to its last."
     if n < total:
         return start + middle + "The later parts come next, so do not explain them yet."
     return start + middle + "Finish with one sentence that ties the whole answer together."
@@ -126,14 +140,16 @@ def build_lesson(tutor, cache):
             ask += f"\n\nYour last try could not be used. {state['problem']}"
             if not repeats(state["text"]):  # seeing garbled text again makes the model copy it
                 ask += f"\nExplain it again, properly:\n<<<\n{state['text'][:1500]}\n>>>"
-        result = await tutor.ainvoke(
-            {"messages": [("user", ask)],
-             "pinned_skills": [TEACHING_SKILL.get(kind, "ai-tutor"), *LANGUAGE_SKILL.get(lesson.lang, [])]},
-            context=lesson,
-        )
+        try:
+            result = await tutor.ainvoke(
+                {"messages": [("user", ask)],
+                 "pinned_skills": [TEACHING_SKILL.get(kind, "ai-tutor"), *LANGUAGE_SKILL.get(lesson.lang, [])]},
+                context=lesson,
+            )
+        except CannotSee:  # comes last, so every model that can see has failed
+            raise Unseen(NOT_SEEN[lesson.lang])
         answer = result["messages"][-1]
-        by_local = getattr(answer, "response_metadata", {}).get("model_name") == MODELS[-1].model_name
-        return {"text": answer.text.strip(), "tries": state.get("tries", 0) + 1, "unseen": kind == "diagram" and by_local}
+        return {"text": plain(answer.text), "tries": state.get("tries", 0) + 1}
 
     def check(state: State, runtime: Runtime[Lesson]) -> State:
         problem = find_problem(state["text"], runtime.context.lang, runtime.context.chunk["text"])
@@ -145,8 +161,6 @@ def build_lesson(tutor, cache):
                 if not state["text"] or repeats(state["text"]):
                     raise RuntimeError("no usable explanation")
                 problem = ""  # clumsy wording is still better than no explanation
-        if not problem and state["unseen"]:
-            raise Unseen(state["text"])
         return {"problem": problem}
 
     one_part = (
