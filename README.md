@@ -1,12 +1,12 @@
-# Tutor
+# AI PDF Tutor
 
 Reads your PDFs aloud, explains each part in English, Hinglish, Hindi or Marathi, draws a live picture of the idea, and answers your questions while you listen. It runs on your own computer, for one person, with no login. Everything it uses has a free plan.
 
 ## Set up and start
 
 ```bash
-git clone https://github.com/mukeshbadgujar/pdf-tutor.git
-cd pdf-tutor
+git clone https://github.com/mukeshbadgujar/ai-pdf-tutor.git
+cd ai-pdf-tutor
 ./setup.sh
 ```
 
@@ -130,6 +130,6 @@ Copyright (C) 2026 Mukesh Badgujar. [AGPL-3.0](LICENSE), with the credit term in
 
 | You want to | You may, if you |
 |---|---|
-| Study with it, change it, share it | Keep the licence and the credit "PDF Tutor by Mukesh Badgujar" with its link |
+| Study with it, change it, share it | Keep the licence and the credit "AI PDF Tutor by Mukesh Badgujar" with its link |
 | Use it in a business, or offer it as a service | Do the same, and share your full source code under AGPL-3.0 |
-| Use it in a closed product | Ask first: [open an issue](https://github.com/mukeshbadgujar/pdf-tutor/issues) for separate permission |
+| Use it in a closed product | Ask first: [open an issue](https://github.com/mukeshbadgujar/ai-pdf-tutor/issues) for separate permission |
