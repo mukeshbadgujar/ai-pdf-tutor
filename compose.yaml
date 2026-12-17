@@ -1,0 +1,15 @@
+name: tutor
+services:
+  tutor:
+    build: .
+    container_name: tutor
+    ports:
+      - "127.0.0.1:8420:8420" # this Mac only: the app has no login
+    env_file: .env
+    environment:
+      LOCAL_URL: http://host.docker.internal:8421/v1 # backup model, run by start.command
+    volumes:
+      - ./data:/app/data # notes, cached audio and explanations
+    restart: unless-stopped
+    logging:
+      options: { max-size: 10m, max-file: "3" }
